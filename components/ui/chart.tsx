@@ -8,6 +8,21 @@ import { cn } from "@/lib/utils"
 // Format: { THEME_NAME: CSS_SELECTOR }
 const THEMES = { light: "", dark: ".dark" } as const
 
+// Basic allowlist validation to prevent unsafe CSS injection via colors
+function isSafeCssColor(value?: string): boolean {
+  if (!value) return false
+  const trimmed = value.trim()
+  const patterns = [
+    /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/, // #RGB, #RRGGBB, #RRGGBBAA
+    /^rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)$/,
+    /^rgba\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*(?:0|1|0?\.\d+)\s*\)$/,
+    /^hsl\(\s*\d{1,3}\s*,\s*\d{1,3}%\s*,\s*\d{1,3}%\s*\)$/,
+    /^hsla\(\s*\d{1,3}\s*,\s*\d{1,3}%\s*,\s*\d{1,3}%\s*,\s*(?:0|1|0?\.\d+)\s*\)$/,
+    /^var\(\s*--[a-zA-Z0-9-_]+\s*\)$/, // CSS variable reference
+  ]
+  return patterns.some((re) => re.test(trimmed))
+}
+
 export type ChartConfig = {
   [k in string]: {
     label?: React.ReactNode
@@ -88,7 +103,9 @@ ${colorConfig
     const color =
       itemConfig.theme?.[theme as keyof typeof itemConfig.theme] ||
       itemConfig.color
-    return color ? `  --color-${key}: ${color};` : null
+    return color && isSafeCssColor(color)
+      ? `  --color-${key}: ${color};`
+      : null
   })
   .join("\n")}
 }
@@ -238,7 +255,7 @@ const ChartTooltipContent = React.forwardRef<
                           {itemConfig?.label || item.name}
                         </span>
                       </div>
-                      {item.value && (
+                      {item.value !== undefined && item.value !== null && (
                         <span className="font-mono font-medium tabular-nums text-foreground">
                           {item.value.toLocaleString()}
                         </span>

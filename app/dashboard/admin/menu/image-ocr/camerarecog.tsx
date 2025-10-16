@@ -94,6 +94,18 @@ export default function CameraRecognition({ isOpen, onClose, onSuccess }: Camera
     setIsCameraActive(false);
   }, []);
 
+  // Ensure camera stream is stopped if component unmounts while active
+  React.useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        try {
+          streamRef.current.getTracks().forEach((track) => track.stop());
+        } catch {}
+        streamRef.current = null;
+      }
+    };
+  }, []);
+
   const capturePhoto = useCallback(() => {
     if (videoRef.current && canvasRef.current) {
       const canvas = canvasRef.current;

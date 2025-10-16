@@ -2,9 +2,21 @@ import { NextRequest, NextResponse } from 'next/server';
 import Groq from 'groq-sdk';
 import { supabase } from '@/lib/supabase';
 
-const groq = new Groq({
-  apiKey: process.env.GROQ_API_KEY!,
-});
+// Ensure Node.js runtime for Buffer and server-only libs
+export const runtime = 'nodejs';
+
+// Lazy Groq client instantiation with env guard
+let groqClient: Groq | null = null;
+function getGroqClient(): Groq {
+  if (!groqClient) {
+    const apiKey = process.env.GROQ_API_KEY;
+    if (!apiKey) {
+      throw new Error('GROQ_API_KEY is not configured');
+    }
+    groqClient = new Groq({ apiKey });
+  }
+  return groqClient;
+}
 
 const OCR_SERVICE_URL = process.env.OCR_SERVICE_URL;
 
@@ -26,6 +38,11 @@ interface MenuItem {
 
 export async function POST(request: NextRequest) {
   try {
+    // Validate required environment
+    if (!OCR_SERVICE_URL) {
+      return NextResponse.json({ error: 'OCR service not configured' }, { status: 500 });
+    }
+
     const formData = await request.formData();
     const imageFile = formData.get('image') as File;
     
@@ -154,6 +171,7 @@ async function ensureCategoriesExist(categoryNames: string[], existingCategories
     
     const categoryMapping: { [name: string]: number } = {};
     let updatedCategories = [...existingCategories];
+    let createdCount = 0;
     
     // Map existing categories
     existingCategories.forEach(cat => {
@@ -188,6 +206,7 @@ async function ensureCategoriesExist(categoryNames: string[], existingCategories
       
       // Update mapping with new categories
       if (newCategories) {
+        createdCount = newCategories.length;
         newCategories.forEach(cat => {
           categoryMapping[cat.name.toLowerCase()] = cat.id;
           updatedCategories.push(cat);
@@ -196,7 +215,7 @@ async function ensureCategoriesExist(categoryNames: string[], existingCategories
       }
     }
     
-    return { categoryMapping, updatedCategories };
+    return { categoryMapping, updatedCategories, createdCount };
   } catch (error) {
     console.error('Error ensuring categories exist:', error);
     throw error;
@@ -215,7 +234,7 @@ async function processExtractedText(text: string, existingCategories: MenuCatego
 
     // Step 1: Clean the OCR text using Groq LLM
     console.log('Cleaning OCR text with Groq...');
-    const cleaningResponse = await groq.chat.completions.create({
+    const cleaningResponse = await getGroqClient().chat.completions.create({
       model: "llama3-8b-8192",
       messages: [
         {
@@ -248,7 +267,7 @@ async function processExtractedText(text: string, existingCategories: MenuCatego
 
     // Step 2: Extract structured menu data using Groq with JSON schema
     console.log('Extracting structured menu data with Groq...');
-    const structureResponse = await groq.chat.completions.create({
+    const structureResponse = await getGroqClient().chat.completions.create({
       model: "llama3-groq-70b-8192-tool-use-preview",
       messages: [
         {
@@ -328,7 +347,7 @@ async function processExtractedText(text: string, existingCategories: MenuCatego
 
     // Step 3: Ensure all categories exist in database and get category mapping
     const categoryNames = structuredData.categories?.map((cat: any) => cat.name) || [];
-    const { categoryMapping, updatedCategories } = await ensureCategoriesExist(categoryNames, existingCategories);
+    const { categoryMapping, updatedCategories, createdCount } = await ensureCategoriesExist(categoryNames, existingCategories);
 
     // Step 4: Map menu items to category IDs and prepare final data
     const processedMenuItems = structuredData.menu_items?.map((item: any) => ({
@@ -349,7 +368,7 @@ async function processExtractedText(text: string, existingCategories: MenuCatego
       categoryMapping: categoryMapping,
       updatedCategories: updatedCategories,
       stats: {
-        categoriesCreated: Object.keys(categoryMapping).length - existingCategories.length,
+        categoriesCreated: createdCount,
         itemsExtracted: processedMenuItems.length,
         confidence: structuredData.extraction_confidence
       }
